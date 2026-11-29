@@ -1,5 +1,20 @@
 /** English UI text -> Arabic. English text is the key. A missing key simply shows the English text. */
 export const AR: Record<string, string> = {
+  "Smart Column Mapping & Schema Resolver": "المطابقة الذكية للأعمدة ومحدد الجداول",
+  "Target System Table": "جدول النظام المستهدف",
+  "Live Ingestion Preview (Sample rows after mapping)": "معاينة حية للبيانات المرفوعة بعد المطابقة",
+  "Remember this mapping template for future uploads": "حفظ نموذج المطابقة للاستخدام التلقائي في المرات القادمة",
+  "All required fields mapped": "تمت مطابقة جميع الحقول الإلزامية بنجاح",
+  "{n} required field(s) unmapped": "يوجد {n} حقل إلزامي بحاجة للمطابقة",
+  "Inspect & Map": "فحص ومطابقة",
+  "Inspect & Map Columns": "فحص ومطابقة الأعمدة",
+  "Map columns": "مطابقة الأعمدة",
+  "Save & Refresh Data": "حفظ وتحديث البيانات",
+  "Analyzing CSV structure and inferring target table...": "جاري تحليل بنية الملف واستنتاج الجدول المناسب...",
+  "Preview Mapped Data": "معاينة البيانات المطابقة",
+  "Hide Preview": "إخفاء المعاينة",
+  "columns found": "أعمدة تم العثور عليها",
+  "Inspecting": "جاري فحص",
   "clear": "مسح", "expected": "المتوقع", "How products, locations, materials, suppliers and open decisions are really connected in your data.": "كيف ترتبط المنتجات والفروع والخامات والموردون والقرارات المفتوحة فعليًا في بياناتك.",
   // navigation
   "Today": "اليوم", "Executive Dashboard": "لوحة الإدارة", "Recovery Priorities": "أولويات الاسترداد", "Action Center": "مركز الإجراءات", "Alert Center": "مركز التنبيهات", "Products": "المنتجات",

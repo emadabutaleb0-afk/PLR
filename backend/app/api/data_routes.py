@@ -9,6 +9,9 @@ from app.auth.deps import require, current_user, has as has_scope
 from app.core.config import get_settings
 from app.ingestion.pipeline import discover
 from app.ingestion.specs import FILES, LOAD_ORDER
+import io
+import pandas as pd
+from app.ingestion.mapping import inspect_csv_mapping, load_saved_mappings, save_mappings, infer_table_for_columns
 from app.models.app import User, DataRefreshRun, FileHealth, DataQualityIssue, QuarantineRow, Job
 from app.models.tables import TABLES
 from app.api.common import freshness, PageParams, paginate
@@ -70,7 +73,74 @@ def update_company(payload: dict, db: Session = Depends(get_db), u: User = Depen
     return set_company_name(db, name)
 
 
-@router.post("/upload", summary="Upload CSV tables to data directory")
+@router.post("/inspect", summary="Inspect CSV columns and infer table mapping with sample preview")
+async def inspect_csv(
+    file: UploadFile | None = File(None),
+    file_name: str | None = Query(None),
+    target_table: str | None = Query(None),
+    u: User = Depends(current_user)
+):
+    cfg = get_settings()
+    raw_df = None
+    fn = ""
+
+    if file is not None:
+        fn = file.filename or "uploaded.csv"
+        content_bytes = await file.read()
+        try:
+            raw_df = pd.read_csv(io.BytesIO(content_bytes), nrows=50, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig", on_bad_lines="skip")
+            raw_df.columns = [c.strip().lstrip("\ufeff") for c in raw_df.columns]
+        except Exception as e:
+            raise HTTPException(400, f"Failed to parse CSV file: {e}")
+    elif file_name:
+        fn = file_name
+        target_path = Path(cfg.data_dir) / file_name
+        if not target_path.exists():
+            raise HTTPException(404, f"File {file_name} does not exist in data directory.")
+        try:
+            raw_df = pd.read_csv(target_path, nrows=50, dtype=str, keep_default_na=False, na_values=[""], encoding="utf-8-sig", on_bad_lines="skip")
+            raw_df.columns = [c.strip().lstrip("\ufeff") for c in raw_df.columns]
+        except Exception as e:
+            raise HTTPException(400, f"Failed to read file: {e}")
+    else:
+        raise HTTPException(422, "Either an uploaded file or file_name must be provided.")
+
+    cols = list(raw_df.columns)
+    return inspect_csv_mapping(cols, raw_df, table_name=target_table, filename=fn)
+
+
+@router.get("/mapping", summary="Get all active custom column mappings")
+def get_column_mappings(u: User = Depends(current_user)):
+    return load_saved_mappings()
+
+
+@router.post("/mapping", summary="Save or update custom column mappings")
+def save_column_mappings(
+    payload: dict,
+    db: Session = Depends(get_db),
+    u: User = Depends(require("data_import"))
+):
+    table = payload.get("table")
+    mappings = payload.get("mappings", {})
+    to_save = {}
+    if table and isinstance(mappings, dict):
+        to_save[table] = mappings
+    elif isinstance(mappings, dict):
+        to_save = mappings
+
+    if not to_save:
+        raise HTTPException(422, "No valid mappings provided.")
+
+    ok = save_mappings(to_save)
+    if not ok:
+        raise HTTPException(500, "Failed to save column mappings.")
+
+    audit(db, u, "save_column_mapping", "data", None, {"tables": list(to_save.keys())})
+    return {"status": "success", "saved": to_save, "current": load_saved_mappings()}
+
+
+@router.post("/upload"
+, summary="Upload CSV tables to data directory")
 async def upload_csv_tables(
     files: list[UploadFile] = File(...),
     auto_refresh: bool = Query(False, description="Automatically trigger data refresh after upload"),
@@ -98,6 +168,19 @@ async def upload_csv_tables(
         dest = target_dir / canonical
         with dest.open("wb") as out_file:
             shutil.copyfileobj(f.file, out_file)
+        # Self-healing: if uploaded filename was not recognized, check if columns match a known table
+        if canonical not in LOAD_ORDER:
+            try:
+                head_df = pd.read_csv(dest, nrows=15, dtype=str, encoding="utf-8-sig", on_bad_lines="skip")
+                cols = [c.strip().lstrip("\ufeff") for c in head_df.columns]
+                inferred_tbl, conf = infer_table_for_columns(cols, raw_name)
+                if conf >= 0.70 and inferred_tbl in LOAD_ORDER:
+                    canonical_dest = target_dir / inferred_tbl
+                    dest.rename(canonical_dest)
+                    dest = canonical_dest
+                    canonical = inferred_tbl
+            except Exception:
+                pass
         saved.append({"original": raw_name, "saved_as": canonical, "size": dest.stat().st_size})
 
     audit(db, u, "data_upload", "data", None, {"files_saved": len(saved), "files": [s["saved_as"] for s in saved]})

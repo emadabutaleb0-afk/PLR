@@ -4,8 +4,37 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 import pandas as pd
 from app.ingestion.specs import FileSpec
+from app.ingestion.mapping import apply_self_healing_mappings
 
 MIN_DATE = pd.Timestamp("2000-01-01")
+ARABIC_INDIC_TRANS = str.maketrans("٠١٢٣٤٥٦٧٨٩٫", "0123456789.")
+
+
+def robust_parse_numeric(series: pd.Series) -> pd.Series:
+    """Strips currency symbols, commas, percent signs, and normalizes Arabic-Indic numerals."""
+    s = series.astype(str).str.translate(ARABIC_INDIC_TRANS)
+    s = s.str.replace(r"(?i)\b(egp|le|usd|eur)\b", "", regex=True)
+    s = s.str.replace(r"(ج\.م|جنيه|جم)", "", regex=True)
+    s = s.str.replace(r"[\$,€£% ]", "", regex=True).str.strip()
+    return pd.to_numeric(s, errors="coerce")
+
+
+def robust_parse_date(series: pd.Series) -> pd.Series:
+    """Multi-format date parser handling ISO8601, DD/MM/YYYY, MM/DD/YYYY, and timestamps."""
+    s = series.astype(str).str.strip()
+    # 1. Try ISO8601
+    v = pd.to_datetime(s, format="ISO8601", errors="coerce")
+    # 2. Try dayfirst=True for DD/MM/YYYY common in Egypt / MENA / UK
+    unparsed = v.isna() & series.notna() & (series != "")
+    if unparsed.any():
+        v2 = pd.to_datetime(s[unparsed], dayfirst=True, errors="coerce")
+        v = v.fillna(v2)
+    # 3. Fallback generic
+    unparsed = v.isna() & series.notna() & (series != "")
+    if unparsed.any():
+        v3 = pd.to_datetime(s[unparsed], errors="coerce")
+        v = v.fillna(v3)
+    return v
 
 
 @dataclass
@@ -51,6 +80,9 @@ def validate_frame(spec: FileSpec, raw: pd.DataFrame, ref_keys: dict[str, set], 
     today = today or date.today()
     res = ValidationResult(file=spec.file, rows_read=len(raw))
 
+    # Self-healing column mapping (saved custom mappings + heuristic aliases)
+    raw = apply_self_healing_mappings(raw, spec)
+
     missing_req = [c for c in spec.required if c not in raw.columns]
     if missing_req:
         res.fatal = f"{spec.file} is missing required column(s): {', '.join(missing_req)}"
@@ -91,20 +123,24 @@ def validate_frame(spec: FileSpec, raw: pd.DataFrame, ref_keys: dict[str, set], 
     typed = df.copy()
     ts_max = None
     for c, t in spec.cols.items():
-        nn = df[c].notna()
+        nn = df[c].notna() & (df[c] != "")
         if t in ("i", "f"):
-            v = pd.to_numeric(df[c], errors="coerce")
+            v = robust_parse_numeric(df[c])
             flag(nn & v.isna(), f"invalid_number_{c}", f"{c} is not a valid number")
             typed[c] = v
         elif t == "d":
-            v = pd.to_datetime(df[c], format="ISO8601", errors="coerce")
-            flag(nn & v.isna(), f"invalid_date_{c}", f"{c} is not a valid date (expected YYYY-MM-DD)")
+            v = robust_parse_date(df[c])
+            flag(nn & v.isna(), f"invalid_date_{c}", f"{c} is not a valid date (expected YYYY-MM-DD or DD/MM/YYYY)")
             flag(v.notna() & ((v < MIN_DATE) | (v > pd.Timestamp(today) + timedelta(days=366))),
                  f"implausible_date_{c}", f"{c} is outside the plausible date range")
             typed[c] = v
         elif t == "yn":
-            low = df[c].astype(str).str.lower()
-            v = low.map({"yes": True, "no": False, "true": True, "false": False, "1": True, "0": False})
+            low = df[c].astype(str).str.strip().str.lower()
+            v = low.map({
+                "yes": True, "no": False, "true": True, "false": False,
+                "1": True, "0": False, "y": True, "n": False,
+                "نعم": True, "لا": False, "صواب": True, "خطأ": False
+            })
             flag(nn & v.isna(), f"invalid_flag_{c}", f"{c} must be Yes or No")
             typed[c] = v.astype(object).where(v.notna(), None)
     for c in spec.required:

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Building, FileUp, RefreshCw, ShieldAlert, UploadCloud, X } from "lucide-react";
+import { Building, FileUp, RefreshCw, ShieldAlert, UploadCloud, Wand2, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { useCompany } from "@/lib/company";
@@ -11,6 +11,7 @@ import { useI18n } from "@/lib/i18n";
 import { Page, Panel } from "@/components/Page";
 import { ErrorState, LoadingBlock } from "@/components/States";
 import { Badge, Button, Card, Input, Progress } from "@/components/ui/primitives";
+import { ColumnMapperDrawer } from "@/components/ColumnMapperDrawer";
 import { cn } from "@/lib/utils";
 
 const STAGE: Record<string, string> = {
@@ -40,6 +41,28 @@ export default function DataHealth() {
   const [uploadMsg, setUploadMsg] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mapperOpen, setMapperOpen] = useState(false);
+  const [activeMapperFile, setActiveMapperFile] = useState<File | null>(null);
+  const [activeMapperFileName, setActiveMapperFileName] = useState<string | undefined>(undefined);
+
+  const openMapperForFile = (f: File) => {
+    setActiveMapperFile(f);
+    setActiveMapperFileName(undefined);
+    setMapperOpen(true);
+  };
+
+  const openMapperForExisting = (name: string) => {
+    setActiveMapperFile(null);
+    setActiveMapperFileName(name);
+    setMapperOpen(true);
+  };
+
+  const handleMapperSuccess = () => {
+    qc.invalidateQueries();
+    refetch();
+    refreshCompany();
+    setUploadFiles([]);
+  };
 
   useEffect(() => {
     setCompanyInput(companyName);
@@ -318,22 +341,30 @@ export default function DataHealth() {
                 {t("Clear files")}
               </button>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+            <div className="mt-2 flex flex-wrap gap-2">
               {uploadFiles.map((f, i) => (
                 <span
                   key={i}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-0.5 text-[11px] text-slate-700"
+                  className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs text-slate-700 dark:text-slate-200"
                 >
-                  <span>
+                  <span className="font-medium">
                     {f.name} ({(f.size / 1024).toFixed(0)} KB)
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => openMapperForFile(f)}
+                    className="inline-flex items-center gap-1 font-semibold text-accent hover:text-accent-hover underline"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" />
+                    {t("Inspect & Map")}
+                  </button>
                   <button
                     type="button"
                     onClick={() => removeFile(i)}
                     aria-label={`Remove ${f.name}`}
                     className="text-slate-400 hover:text-rose-600"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </span>
               ))}
@@ -386,7 +417,7 @@ export default function DataHealth() {
           <table className="w-full text-sm">
             <thead className="text-start text-xs uppercase text-slate-500">
               <tr>
-                {["File", "Rows", "Last update", "Newest data", "Null rate", "Duplicate rate", "Status"].map((c) => (
+                {["File", "Rows", "Last update", "Newest data", "Null rate", "Duplicate rate", "Status", "Actions"].map((c) => (
                   <th key={c} className="py-2 text-start">{t(c)}</th>
                 ))}
               </tr>
@@ -404,6 +435,17 @@ export default function DataHealth() {
                   <td>{f.null_rate === null ? "—" : pct(f.null_rate, 2)}</td>
                   <td>{f.duplicate_rate === null ? "—" : pct(f.duplicate_rate, 2)}</td>
                   <td><Badge kind={f.status}>{t(f.status)}</Badge></td>
+                  <td>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => openMapperForExisting(f.file)}
+                      className="gap-1.5 text-xs text-slate-600 dark:text-slate-300 hover:text-accent"
+                    >
+                      <Wand2 className="h-3.5 w-3.5 text-accent" />
+                      {t("Map columns")}
+                    </Button>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -433,6 +475,14 @@ export default function DataHealth() {
           {t("Not found in the data folder")}: {d.files_missing.join(", ")}
         </p>
       )}
+
+      <ColumnMapperDrawer
+        open={mapperOpen}
+        onClose={() => setMapperOpen(false)}
+        file={activeMapperFile}
+        fileName={activeMapperFileName}
+        onSuccess={handleMapperSuccess}
+      />
     </Page>
   );
 }

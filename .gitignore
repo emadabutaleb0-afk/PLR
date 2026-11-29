@@ -36,6 +36,10 @@ BusinessGate-Offline-Package/
 docs/screenshots/temp_profile/
 *.tsbuildinfo
 
+# Large binaries - do not commit
+ops/cloudflared.exe
+ops/*.exe
+
 # Allow public sample datasets for demo downloads
 !docs/sample_data/**
 !sample_data/**
